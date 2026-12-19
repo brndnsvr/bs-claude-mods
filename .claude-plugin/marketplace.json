@@ -1,0 +1,7 @@
+{
+  "name": "bss-mods",
+  "owner": { "name": "Brandon Seaver" },
+  "plugins": [
+    { "name": "nord-theme", "source": "./nord-theme", "description": "Flat Nord palette for the desktop app: Polar Night surfaces, Snow Storm text, Frost accents." }
+  ]
+}
