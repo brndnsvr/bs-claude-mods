@@ -12,7 +12,7 @@
     {
       "name": "wzrd-sidebar",
       "source": "./wzrd-sidebar",
-      "description": "Right sidebar: workspace, agent and context, a live animated map of subagents, tools and activity."
+      "description": "Right sidebar: workspace, agent with context and tools, and a live animated map of subagents."
     }
   ],
   "metadata": {

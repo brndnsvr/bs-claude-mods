@@ -15,8 +15,6 @@ export type Sidebar = {
   toolsMcp: number
   toolCalls: number
   lastTool: string | null
-  firstTokenMs: number | null
-  tokPerSec: number | null
 }
 
 export type Status = 'running' | 'idle' | 'done' | 'failed'

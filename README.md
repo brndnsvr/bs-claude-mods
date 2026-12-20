@@ -5,7 +5,7 @@ Mods for the Claude desktop app, packaged as a Claude Code plugin marketplace.
 | Mod | What it does |
 |---|---|
 | `nord-theme` | Flat Nord palette (dark): Polar Night surfaces, Snow Storm text, Frost accents, Nord code highlighting |
-| `wzrd-sidebar` | Right sidebar: workspace, agent and context, a live animated map of subagents, tools and activity |
+| `wzrd-sidebar` | Right sidebar: workspace, agent with context and tools, and a live animated map of subagents |
 
 ## Install
 
@@ -33,7 +33,7 @@ claude plugin marketplace add brndnsvr/bs-claude-mods && claude plugin install n
 ## wzrd-sidebar
 
 - Opens a "Sidebar" pane when each session starts; `/sidebar` reopens it.
-- Cards: Workspace (repo, branch, git state, turns), Agent (state, model, effort, context), Agents, Tools, Activity (first token, output speed, last tool).
+- Cards: Workspace (repo, branch, git state, turns), Agent (state, model, effort, context, tool calls, last tool) and Agents.
 - Context is measured against the window the session compacts at: a set auto-compact window when there is one, otherwise the model's own.
 - Agents shows the main agent and every subagent as a tree. While a subagent works, data pulses along its link; finished and idle agents stay on the map, dimmed.
 - The map is a top-down tree in a wide pane and an indented list in a narrow one. A minimized pane is one status line.

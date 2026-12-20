@@ -53,11 +53,15 @@ function engine(on: any) {
 for (const surface of SURFACES) {
   test(`docked sidebar draws its cards on ${surface}`, async $ => {
     const ui = await mount($, surface, 'dock')
-    for (const title of ['WORKSPACE', 'AGENT', 'AGENTS', 'TOOLS', 'ACTIVITY']) {
+    for (const title of ['WORKSPACE', 'AGENT', 'AGENTS']) {
       expect(await ui.find({ text: new RegExp(title) })).toBeDefined()
     }
-    expect(await ui.find({ text: /CONTEXT/ })).toBeUndefined()
-    expect(await ui.find({ text: /Context/ })).toBeDefined()
+    for (const gone of ['CONTEXT', 'TOOLS', 'ACTIVITY']) {
+      expect(await ui.find({ text: new RegExp(gone) })).toBeUndefined()
+    }
+    for (const line of ['Context', 'Tools', 'Last tool']) {
+      expect(await ui.find({ text: new RegExp(line) })).toBeDefined()
+    }
     expect(await ui.find({ text: /Ready/ })).toBeDefined()
     await ui.unmount()
   })

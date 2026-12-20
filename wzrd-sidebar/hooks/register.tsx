@@ -1,5 +1,5 @@
 // wzrd-sidebar: a right sidebar for Claude Code.
-// Bordered cards (Workspace, Agent, Agents, Tools, Activity), docked beside
+// Bordered cards (Workspace, Agent, Agents), docked beside
 // the transcript in fullscreen; a one-line strip when seated inline. The
 // Agents card is a live map of main and its subagents: an animated SVG on the
 // desktop, editor and mobile apps, a text tree in the terminal.
@@ -18,8 +18,6 @@ const C = {
   workspace: 'merged',
   agent: 'suggestion',
   context: 'permission',
-  tools: 'planMode',
-  activity: 'success',
   value: 'text',
 } as const
 
@@ -38,8 +36,6 @@ const EMPTY: Sidebar = {
   toolsMcp: 0,
   toolCalls: 0,
   lastTool: null,
-  firstTokenMs: null,
-  tokPerSec: null,
 }
 
 const panel = atom({ plugin: 'wzrd-sidebar', key: 'panel' } as const, EMPTY)
@@ -250,31 +246,11 @@ export const register: Register = on => {
     return next(e)
   })
 
-  // Times the first visible token and estimates output speed (~4 chars/token).
+  // Effort can change mid-session; each main-agent step reports it.
   on('turn.step', async function* ($, e, next) {
-    const isMain = !e.agentId
-    if (isMain && e.effort !== undefined) await patch($, { effort: String(e.effort) })
-
-    const t0 = await $.clock.now()
-    let first: number | null = null
-    let chars = 0
+    if (!e.agentId && e.effort !== undefined) await patch($, { effort: String(e.effort) })
     const stream = next(e)
-    for await (const chunk of stream) {
-      if (isMain && chunk.kind === 'text') {
-        if (first === null) {
-          first = await $.clock.now()
-          await patch($, { firstTokenMs: first - t0 })
-        }
-        chars += chunk.text.length
-      }
-      yield chunk
-    }
-    // A short reply can land in one burst, which reads as an absurd speed; only
-    // a stream that ran long enough to time counts.
-    if (isMain && first !== null && chars > 0) {
-      const secs = ((await $.clock.now()) - first) / 1000
-      if (secs >= 0.75) await patch($, { tokPerSec: Math.round(chars / 4 / secs) })
-    }
+    for await (const chunk of stream) yield chunk
 
     return await stream.result
   })
@@ -357,8 +333,7 @@ export const register: Register = on => {
     )
 
     const gitText = s.dirty === null ? '—' : s.dirty === 0 ? 'Clean' : `${s.dirty} changed`
-    const firstToken = s.firstTokenMs === null ? '—' : `${(s.firstTokenMs / 1000).toFixed(1)}s`
-    const speed = s.tokPerSec === null ? '—' : `~${s.tokPerSec} tok/s`
+    const toolsText = `${s.toolCalls} calls · ${s.toolsTotal} available`
     const ctxText =
       s.ctxPercent === null ? '—' : `${pct}% · ${fmtK(s.ctxTokens)} / ${fmtK(s.ctxWindow)}`
 
@@ -435,22 +410,10 @@ export const register: Register = on => {
           <Text bold color={C.value}>{s.model}</Text>,
           row('Effort', s.effort ?? '—'),
           row('Context', ctxText, ctxColor),
-        )}
-        {card('AGENTS', 'claude', ...agentsBody)}
-        {card(
-          'TOOLS',
-          C.tools,
-          row('Available', String(s.toolsTotal)),
-          row('MCP', String(s.toolsMcp)),
-          row('Calls', String(s.toolCalls)),
-        )}
-        {card(
-          'ACTIVITY',
-          C.activity,
-          row('First token', firstToken),
-          row('Output speed', speed),
+          row('Tools', toolsText),
           row('Last tool', (s.lastTool ?? '—').slice(0, Math.max(6, inner - 12))),
         )}
+        {card('AGENTS', 'claude', ...agentsBody)}
       </Box>
     )
   })
