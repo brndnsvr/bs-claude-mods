@@ -1,5 +1,5 @@
 {
-  "name": "wzrd-sidebar",
+  "name": "agent-sidebar",
   "version": "0.3.0",
   "description": "Right sidebar: workspace, agent with context and tools, and a live map of subagents",
   "types": "./types/index.d.ts"

@@ -52,7 +52,7 @@ export type Palette = {
 
 declare module 'claude-code' {
   interface PluginState {
-    'wzrd-sidebar': {
+    'agent-sidebar': {
       panel: Sidebar
       agents: Shaped<Record<string, AgentNode>>
       palette: Shaped<Palette>

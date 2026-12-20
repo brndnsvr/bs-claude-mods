@@ -5,7 +5,7 @@ Mods for the Claude desktop app, packaged as a Claude Code plugin marketplace.
 | Mod | What it does |
 |---|---|
 | `nord-theme` | Flat Nord palette (dark): Polar Night surfaces, Snow Storm text, Frost accents, Nord code highlighting |
-| `wzrd-sidebar` | Right sidebar: workspace, agent with context and tools, and a live animated map of subagents |
+| `agent-sidebar` | Right sidebar: workspace, agent with context and tools, and a live animated map of subagents |
 
 ## Install
 
@@ -15,7 +15,7 @@ At the prompt of a Claude Code session:
 /plugin install nord-theme --marketplace brndnsvr/bs-claude-mods
 ```
 
-Swap in `wzrd-sidebar` for the sidebar. Answer `y` to add the marketplace, then pick a scope (`user` applies it to every session).
+Swap in `agent-sidebar` for the sidebar. Answer `y` to add the marketplace, then pick a scope (`user` applies it to every session).
 
 Or from a shell:
 
@@ -30,7 +30,7 @@ claude plugin marketplace add brndnsvr/bs-claude-mods && claude plugin install n
 - Dark only: it draws dark even when the app is set to light.
 - Styles the desktop and mobile apps; a terminal session is unchanged.
 
-## wzrd-sidebar
+## agent-sidebar
 
 - Opens a "Sidebar" pane when each session starts; `/sidebar` reopens it.
 - Cards: Workspace (repo, branch, git state, turns), Agent (state, model, effort, context, tool calls, last tool) and Agents.

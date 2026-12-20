@@ -12,7 +12,7 @@ const pane = (placement: 'dock' | 'inline', bodyColumns = 34) => ({
 })
 
 const mount = ($: any, surface: string, placement: 'dock' | 'inline', cols = 34) =>
-  $.ui.mount({ plugin: 'wzrd-sidebar', surface, component: 'Pane', requestId: 'wzrd-sidebar', props: pane(placement, cols) })
+  $.ui.mount({ plugin: 'agent-sidebar', surface, component: 'Pane', requestId: 'agent-sidebar', props: pane(placement, cols) })
 
 const agent = (id: string, status: string, parentId?: string) => ({
   id,
@@ -35,7 +35,7 @@ function engine(on: any) {
   on('session.start', (_: unknown, e: { cwd: string }) => ({ cwd: e.cwd }))
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('session.turns', () => ({ value: 3 }))
-  on('session.cwd', () => ({ value: '/x/wzrd' }))
+  on('session.cwd', () => ({ value: '/x/project' }))
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: '' } }))
   on('tool.list', () => ({ value: [] }))
   on('clock.now', () => ({ value: 5000 }))

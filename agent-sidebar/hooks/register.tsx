@@ -1,4 +1,4 @@
-// wzrd-sidebar: a right sidebar for Claude Code.
+// agent-sidebar: a right sidebar for Claude Code.
 // Bordered cards (Workspace, Agent, Agents), docked beside
 // the transcript in fullscreen; a one-line strip when seated inline. The
 // Agents card is a live map of main and its subagents: an animated SVG on the
@@ -9,7 +9,7 @@ import type { AgentInfo, EngineInterface, Register, RenderChildren, SessionConte
 import type { AgentNode, AgentState, Palette, Sidebar, Status } from '../types'
 import { buildSvg } from './svg.js'
 
-const PANE = 'wzrd-sidebar'
+const PANE = 'agent-sidebar'
 const WIDTH = 34
 
 // Theme keys, not hex: each surface paints them from the person's own theme
@@ -38,11 +38,11 @@ const EMPTY: Sidebar = {
   lastTool: null,
 }
 
-const panel = atom({ plugin: 'wzrd-sidebar', key: 'panel' } as const, EMPTY)
-const agentsAtom = atom({ plugin: 'wzrd-sidebar', key: 'agents' } as const, {} as Record<string, AgentNode>, {
+const panel = atom({ plugin: 'agent-sidebar', key: 'panel' } as const, EMPTY)
+const agentsAtom = atom({ plugin: 'agent-sidebar', key: 'agents' } as const, {} as Record<string, AgentNode>, {
   shape: 'agents-1',
 })
-const paletteAtom = atom({ plugin: 'wzrd-sidebar', key: 'palette' } as const, { dark: null, light: null } as Palette, {
+const paletteAtom = atom({ plugin: 'agent-sidebar', key: 'palette' } as const, { dark: null, light: null } as Palette, {
   shape: 'palette-1',
 })
 const KEEP = 24
