@@ -1,7 +1,16 @@
 {
   "name": "bss-mods",
-  "owner": { "name": "Brandon Seaver" },
+  "owner": {
+    "name": "Brandon Seaver"
+  },
   "plugins": [
-    { "name": "nord-theme", "source": "./nord-theme", "description": "Flat Nord palette for the desktop app: Polar Night surfaces, Snow Storm text, Frost accents." }
-  ]
+    {
+      "name": "nord-theme",
+      "source": "./nord-theme",
+      "description": "Flat Nord palette for the desktop app: Polar Night surfaces, Snow Storm text, Frost accents."
+    }
+  ],
+  "metadata": {
+    "description": "Mods for the Claude desktop app"
+  }
 }
