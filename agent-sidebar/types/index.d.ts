@@ -31,6 +31,10 @@ export type AgentNode = {
   tokens: number
   toolCalls: number
   lastTool: string | null
+  /** Finished a while ago: drawn fainter, on its way off the map. */
+  fading?: boolean
+  /** Finished long enough ago to leave the map; kept so a later sync doesn't bring it back. */
+  hidden?: boolean
 }
 
 export type Phase = AgentState

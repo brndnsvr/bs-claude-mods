@@ -1,5 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
+import { age } from '../hooks/age'
+import { buildSvg } from '../hooks/svg'
+
 const SURFACES = ['terminal', 'desktop'] as const
 
 const pane = (placement: 'dock' | 'inline', bodyColumns = 34) => ({
@@ -104,4 +107,22 @@ test('terminal draws the agent tree as text', async ($, on) => {
   expect(await ui.find({ type: 'Svg' })).toBeFalsy()
   expect((await ui.find({ type: 'Text', text: /◉ / }))?.text).toBeDefined()
   await ui.unmount()
+})
+
+test('finished agents dim, fade after 3 minutes, and leave the map after 4', () => {
+  const node = (id: string, status: 'running' | 'done', endTime: number | null) => ({
+    id, parentId: null, title: id, detail: '', status, startTime: 0, endTime, tokens: 0, toolCalls: 0, lastTool: null,
+  })
+  const all = { run: node('run', 'running', null), done: node('done', 'done', 0) }
+
+  expect(age(all, 60_000)).toBe(all)
+  const at3 = age(all, 3 * 60_000)
+  expect(at3.done?.fading).toBe(true)
+  expect(at3.done?.hidden).toBeFalsy()
+  expect(at3.run).toEqual(all.run)
+  expect(age(at3, 3.5 * 60_000)).toBe(at3)
+  expect(age(at3, 4 * 60_000).done?.hidden).toBe(true)
+
+  const main = { model: 'm', effort: null, phase: 'ready', ctxPercent: 1, toolCalls: 0, lastTool: null } as const
+  expect(buildSvg(main, Object.values(at3), null, 'list')).toContain('node rest fade')
 })

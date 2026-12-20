@@ -7,6 +7,7 @@ import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren, SessionContextUsage } from 'claude-code'
 
 import type { AgentNode, AgentState, Palette, Sidebar, Status } from '../types'
+import { age, isFinished } from './age.js'
 import { buildSvg } from './svg.js'
 
 const PANE = 'agent-sidebar'
@@ -86,6 +87,8 @@ async function syncAgents($: EngineInterface) {
           tokens: a.tokenCount,
           toolCalls: old?.toolCalls ?? 0,
           lastTool: old?.lastTool ?? null,
+          ...(status !== 'running' && old?.fading ? { fading: true } : {}),
+          ...(status !== 'running' && old?.hidden ? { hidden: true } : {}),
         }
       }
       for (const [id, old] of Object.entries(prev)) {
@@ -222,6 +225,10 @@ export const register: Register = on => {
         void (async () => {
           const all = await read($, agentsAtom)
           if (Object.values(all).some(a => a.status === 'running')) await syncAgents($)
+          if (Object.values(all).some(a => isFinished(a) && !a.hidden)) {
+            const now = await $.clock.now()
+            await quiet(update($, agentsAtom, prev => age(prev, now)))
+          }
         })().catch(() => undefined)
       })
     } catch {
@@ -288,7 +295,7 @@ export const register: Register = on => {
     const table = $.ui.resolve(e)
     const { Box, Text } = table
     const s = await read($, panel)
-    const agents = Object.values(await read($, agentsAtom))
+    const agents = Object.values(await read($, agentsAtom)).filter(a => !a.hidden)
     const now = await $.clock.now().catch(() => Date.now())
     const running = agents.filter(a => a.status === 'running').length
 

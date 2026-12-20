@@ -215,7 +215,8 @@ export function buildSvg(main: MainAgent, agents: AgentNode[], palette: Palette 
     const title = isMain ? 'main' : p.node!.title
     const sub = isMain ? main.model : p.node!.detail
     const chars = Math.floor((p.w - 34) / 6.6)
-    const cls = `node${active ? ' on' : ''}${!isMain && !active ? ' rest' : ''}${isMain ? ' main' : ''}`
+    const fading = !isMain && !active && p.node!.fading === true
+    const cls = `node${active ? ' on' : ''}${!isMain && !active ? ' rest' : ''}${fading ? ' fade' : ''}${isMain ? ' main' : ''}`
     const cx = p.x + 16
     const cy = p.y + NODE_H / 2
     parts.push(
@@ -240,6 +241,7 @@ export function buildSvg(main: MainAgent, agents: AgentNode[], palette: Palette 
     `.node.on .card{fill:var(--card-on);stroke:var(--accent);stroke-width:1.4;filter:url(#glow)}` +
     `.node.main .card{stroke-width:1.4}` +
     `.node.rest{opacity:.42}` +
+    `.node.fade{opacity:.16}` +
     `.ring{fill:none;stroke:var(--accent);stroke-width:1.5}` +
     `.link{fill:none;stroke:var(--line);stroke-width:1.4}` +
     `.link.on{stroke:var(--accent);stroke-opacity:.35;stroke-width:2}` +
