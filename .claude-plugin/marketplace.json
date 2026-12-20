@@ -8,6 +8,11 @@
       "name": "nord-theme",
       "source": "./nord-theme",
       "description": "Flat Nord palette for the desktop app: Polar Night surfaces, Snow Storm text, Frost accents."
+    },
+    {
+      "name": "wzrd-sidebar",
+      "source": "./wzrd-sidebar",
+      "description": "Right sidebar: workspace, agent and context, a live animated map of subagents, tools and activity."
     }
   ],
   "metadata": {
