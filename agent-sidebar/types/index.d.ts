@@ -24,6 +24,12 @@ export type AgentNode = {
   id: string
   parentId: string | null
   title: string
+  /** What SendMessage calls it, when it has a name of its own. */
+  name?: string
+  /** A teammate's address, `<name>@<team>`. */
+  address?: string
+  /** The task it was started with, as a filtered excerpt; absent when it started unseen. */
+  assignment?: string
   detail: string
   status: Status
   startTime: number
@@ -35,6 +41,17 @@ export type AgentNode = {
   fading?: boolean
   /** Finished long enough ago to leave the map; kept so a later sync doesn't bring it back. */
   hidden?: boolean
+}
+
+/** The latest direct message one agent sent another; `main` is the main conversation. */
+export type Message = {
+  from: string
+  to: string
+  /** A filtered excerpt, never the whole message. */
+  text: string
+  time: number
+  /** Its arrow's time is up; kept a little longer for a preview still being read. */
+  expired?: true
 }
 
 export type Phase = AgentState
@@ -60,6 +77,7 @@ declare module 'claude-code' {
       panel: Sidebar
       agents: Shaped<Record<string, AgentNode>>
       palette: Shaped<Palette>
+      messages: Shaped<Message[]>
     }
   }
 }

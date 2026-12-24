@@ -105,7 +105,8 @@ test('terminal draws the agent tree as text', async ($, on) => {
   await $.session.start({ cwd: '/', surface: 'terminal', isInteractive: true })
   const ui = await mount($, 'terminal', 'dock', 60)
   expect(await ui.find({ type: 'Svg' })).toBeFalsy()
-  expect((await ui.find({ type: 'Text', text: /◉ / }))?.text).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /├─ ◉ Explore/ })).toBeDefined()
+  expect(await ui.find({ type: 'Text', text: /│ {2}└─ ◉ Explore/ })).toBeDefined()
   await ui.unmount()
 })
 

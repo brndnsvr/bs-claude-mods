@@ -1,7 +1,8 @@
 // The agent map as one SVG document: pure, so a test can read it.
 // Colors come from the theme a mod set (per mode), else from a neutral
 // palette that follows the app's light or dark mode.
-import type { AgentNode, MainAgent, Palette } from '../types'
+import type { AgentNode, MainAgent, Message, Palette } from '../types'
+import { SHOW_FOR, labelOf } from './messages.js'
 
 export type Layout = 'fan' | 'list'
 
@@ -89,11 +90,18 @@ export function paletteCss(p: Palette | null): string {
 const esc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, Math.max(1, n - 1))}\u2026` : s)
+const clip = (s: string, n: number) => {
+  const chars = Array.from(s)
+  return chars.length > n ? `${chars.slice(0, Math.max(1, n - 1)).join('')}\u2026` : s
+}
 
 type Placed = { node: AgentNode | null; x: number; y: number; w: number; depth: number; parent: Placed | null }
 
 const NODE_H = 46
+/** Between one message lane and the next. */
+const LANE = 12
+/** How wide a lane's hover target is; under LANE, so neighbours never overlap. */
+const HIT = 10
 
 /** Children by parent, oldest first; an orphan hangs off main. */
 function childrenOf(agents: AgentNode[]) {
@@ -106,16 +114,20 @@ function childrenOf(agents: AgentNode[]) {
   return kids
 }
 
-function placeFan(agents: AgentNode[]): { placed: Placed[]; w: number; h: number } {
+function placeFan(agents: AgentNode[], lanes: number): { placed: Placed[]; w: number; h: number } {
   const kids = childrenOf(agents)
   const SLOT = 196
-  const GAP_Y = 104
+  // Lanes run above each row of cards; there is always room for three, so the
+  // first messages move nothing.
+  const top = Math.max(3, lanes) * LANE + 4
+  const GAP_Y = Math.max(104, NODE_H + top + 10)
+  const margin = Math.max(2, lanes - 1) * LANE
   const leaves = (id: string | null): number => {
     const k = kids.get(id) ?? []
     return k.length === 0 ? 1 : k.reduce((n, c) => n + leaves(c.id), 0)
   }
   const total = leaves(null)
-  const w = Math.max(total * SLOT, 380)
+  const w = Math.max(total * SLOT, 380) + 2 * margin
   const offset = (w - total * SLOT) / 2
   const placed: Placed[] = []
   let maxDepth = 0
@@ -126,7 +138,7 @@ function placeFan(agents: AgentNode[]): { placed: Placed[]; w: number; h: number
     const p: Placed = {
       node,
       x: offset + (from + span / 2) * SLOT - nw / 2,
-      y: 14 + depth * GAP_Y,
+      y: top + depth * GAP_Y,
       w: nw,
       depth,
       parent,
@@ -140,7 +152,7 @@ function placeFan(agents: AgentNode[]): { placed: Placed[]; w: number; h: number
     }
   }
   walk(null, 0, 0, null)
-  return { placed, w, h: 14 + maxDepth * GAP_Y + NODE_H + 16 }
+  return { placed, w, h: top + maxDepth * GAP_Y + NODE_H + 16 }
 }
 
 function placeList(agents: AgentNode[]): { placed: Placed[]; w: number; h: number } {
@@ -151,7 +163,7 @@ function placeList(agents: AgentNode[]): { placed: Placed[]; w: number; h: numbe
   const placed: Placed[] = []
   let row = 0
   const walk = (node: AgentNode | null, depth: number, parent: Placed | null) => {
-    const x = 8 + depth * INDENT
+    const x = 8 + Math.min(depth * INDENT, W - 140)
     const p: Placed = { node, x, y: 8 + row * ROW, w: W - x - 8, depth, parent }
     placed.push(p)
     row += 1
@@ -181,9 +193,223 @@ function edgePath(p: Placed, layout: Layout): string {
 const statusColor = (s: AgentNode['status']) =>
   s === 'running' ? 'var(--accent)' : s === 'failed' ? 'var(--bad)' : s === 'done' ? 'var(--ok)' : 'var(--muted)'
 
+/**
+ * One preview at a time, by CSS alone: the arrow under the pointer, else the
+ * one with the focus. A hovered or focused arrow outstays its ten seconds.
+ */
+const messageCss = (count: number) =>
+  `.message{fill:none;stroke:var(--warn);stroke-width:2;stroke-linejoin:round;cursor:help;outline:none}` +
+  `.tipward{fill:var(--warn);stroke:none}` +
+  `.signal{stroke-dasharray:4 8;stroke-linecap:round;animation:signal .28s linear infinite}` +
+  `@keyframes signal{to{stroke-dashoffset:-12}}` +
+  `.message:hover,.message:focus-visible{visibility:visible!important}` +
+  `.message:hover .signal,.message:focus-visible .signal{stroke-width:3.4}` +
+  // Said in CSS, as the desktop app drops the attribute. A preview that took
+  // the pointer would take it off its own arrow, and close.
+  `.message,.tip{pointer-events:none}.hit{pointer-events:visibleStroke}` +
+  `.tip{visibility:hidden}` +
+  Array.from({ length: count }, (_, i) => `:where(#m${i}:focus-visible)~.tip:where(#t${i})`).join() +
+  `{visibility:visible}` +
+  `.message:hover~.tip{visibility:hidden}` +
+  Array.from({ length: count }, (_, i) => `#m${i}:hover~#t${i}`).join() +
+  `{visibility:visible}` +
+  `.tc{fill:var(--card-on);stroke:var(--warn);stroke-width:1}` +
+  `.to{font-size:13px;font-weight:600;fill:var(--warn)}` +
+  `.lb{font-size:9.5px;font-weight:600;letter-spacing:.8px;fill:var(--muted)}` +
+  `.bd{font-size:12px;fill:var(--text)}`
+
+type Route = { from: Placed; to: Placed; message: Message; path: string; hit: number; run: string; tipAt: { x: number; y: number } }
+
+/** Unnamed agents share a type (`Explore`), so their task tells them apart. */
+const nameOf = (p: Placed) => (p.node ? clip(labelOf(p.node), 40) : 'main')
+
+/**
+ * One lane per message, outside the cards: the shortest run nearest them, a
+ * reply on a lane of its own. Lanes and hit widths are in drawing units, so
+ * the hover targets stay apart at any size.
+ */
+function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: number): Route[] {
+  const byId = new Map(placed.map(p => [p.node?.id ?? 'main', p]))
+  const axis = (p: Placed) => (layout === 'list' ? p.y : p.x + p.w / 2)
+  const runs = messages
+    .flatMap(message => {
+      const from = byId.get(message.from)
+      const to = byId.get(message.to)
+      return from && to && from !== to ? [{ from, to, message }] : []
+    })
+    .sort((a, b) => Math.abs(axis(a.from) - axis(a.to)) - Math.abs(axis(b.from) - axis(b.to)))
+
+  // On each card the innermost lane leaves nearest its peer, so lanes nest
+  // instead of crossing.
+  const portsOf = (card: Placed) => {
+    const before: number[] = []
+    const after: number[] = []
+    runs.forEach(({ from, to }, lane) => {
+      if (card === from) (axis(to) < axis(card) ? before : after).push(lane)
+      else if (card === to) (axis(from) < axis(card) ? before : after).push(lane)
+    })
+    return [...before, ...after.reverse()]
+  }
+  const port = (card: Placed, lane: number) => {
+    const lanes = portsOf(card)
+    const spacing = Math.min(LANE, (layout === 'fan' ? 144 : 34) / Math.max(1, lanes.length - 1))
+    return { offset: (lanes.indexOf(lane) - (lanes.length - 1) / 2) * spacing, spacing }
+  }
+
+  return runs.map(({ from: a, to: b, message }, lane) => {
+    const start = port(a, lane)
+    const end = port(b, lane)
+    // Stubs at a crowded card share its edge; the long run has a lane to itself.
+    const hit = Math.min(HIT, start.spacing * 0.85, end.spacing * 0.85)
+    if (layout === 'list') {
+      const x = w + 7 + lane * LANE
+      const y1 = a.y + NODE_H / 2 + start.offset
+      const y2 = b.y + NODE_H / 2 + end.offset
+      const dir = Math.sign(y2 - y1)
+      const path =
+        `M${a.x + a.w},${y1} H${x - 6} q6,0 6,${6 * dir} V${y2 - 6 * dir} ` +
+        `q0,${6 * dir} -6,${6 * dir} H${b.x + b.w + 1}`
+      const run = `M${x},${y1 + 6 * dir} V${y2 - 6 * dir}`
+      return { from: a, to: b, message, path, hit, run, tipAt: { x: w - 8, y: (y1 + y2) / 2 } }
+    }
+    const x1 = a.x + a.w / 2 + start.offset
+    const x2 = b.x + b.w / 2 + end.offset
+    const y1 = a.y - 10 - lane * LANE
+    const y2 = b.y - 10 - lane * LANE
+    // A run between rows goes round by the empty side margin.
+    const inset = 5 + (runs.length - 1 - lane) * LANE
+    const side = x1 + x2 < w ? inset : w - inset
+    const across = y1 === y2 ? '' : ` H${side} V${y2}`
+    const path = `M${x1},${a.y} V${y1}${across} H${x2} V${b.y - 1}`
+    const run = `M${x1},${y1}${across} H${x2}`
+    return { from: a, to: b, message, path, hit, run, tipAt: { x: (x1 + x2) / 2, y: Math.max(y1, y2) } }
+  })
+}
+
+/** Width of a line of the preview's 12px text, near enough to wrap by. */
+const measure = (s: string): number =>
+  Array.from(s).reduce((n, c) => {
+    const code = c.codePointAt(0)!
+    // Arrows, symbols and emoji are drawn wide; CJK a little less.
+    if (code >= 0x1f000 || (code >= 0x2190 && code < 0x2e80)) return n + 16
+    if (code >= 0x2e80) return n + 12.5
+    if (/[A-Z@%&MWmw]/.test(c)) return n + 9
+    return n + (/[iljtfrI.,:;'|!()[\] ]/.test(c) ? 4 : 7)
+  }, 0)
+
+/** Wrap to at most `max` lines, the last one marked where text was left out. */
+export function wrap(text: string, width: number, max: number): string[] {
+  const lines: string[] = []
+  let line = ''
+  const words = text.split(' ').flatMap(word => {
+    // A word wider than the card (a path, a URL) breaks where it must.
+    const parts: string[] = []
+    let part = ''
+    for (const c of Array.from(word)) {
+      if (part && measure(part + c) > width) {
+        parts.push(part)
+        part = ''
+      }
+      part += c
+    }
+    return [...parts, part]
+  })
+  for (const word of words) {
+    const joined = line ? `${line} ${word}` : word
+    if (line && measure(joined) > width) {
+      lines.push(line)
+      line = word
+    } else line = joined
+  }
+  if (line) lines.push(line)
+  if (lines.length <= max) return lines
+  let last = Array.from(lines[max - 1]!)
+  while (last.length > 1 && measure(`${last.join('')}\u2026`) > width) last = last.slice(0, -1)
+  return [...lines.slice(0, max - 1), `${last.join('').trimEnd()}\u2026`]
+}
+
+const TIP_LINE = 16
+const TIP_PAD = 12
+/** Everything in a preview but its body lines: padding, route, two labels. */
+const TIP_FRAME = 2 * TIP_PAD + 2 * TIP_LINE + 2 * 22
+/** Height a map with messages has at least, so even a small one shows most of an excerpt. */
+const TIP_MIN = TIP_FRAME + 8 * TIP_LINE + 16
+
+/**
+ * A route's preview, drawn inside the map and kept within it. `zoom` undoes
+ * the shrinking of a wide map, so the text reads at its own size.
+ */
+function previewOf(r: Route, i: number, w: number, h: number, zoom: number): string {
+  const tw = Math.min(330, (w - 16) / zoom)
+  const inner = tw - 2 * TIP_PAD
+  const room = Math.max(4, Math.floor((h / zoom - 16 - TIP_FRAME) / TIP_LINE))
+  const task = r.from.node?.assignment
+  const wanted = wrap(r.message.text, inner, room - (task ? 2 : 0))
+  const taskLines = task ? wrap(task, inner, room - wanted.length) : []
+
+  let y = TIP_PAD - 5
+  const out: string[] = []
+  // Both ends stay readable: a pair too long for one line takes two.
+  const pair = [nameOf(r.from), `\u2192 ${nameOf(r.to)}`]
+  const oneLine = measure(pair.join(' ')) * 1.12 <= inner
+  for (const line of oneLine ? [pair.join(' ')] : pair) {
+    y += TIP_LINE
+    out.push(`<text x="${TIP_PAD}" y="${y}" class="to">${esc(wrap(line, inner / 1.12, 1)[0] ?? '')}</text>`)
+  }
+  const block = (label: string, lines: string[]) => {
+    y += 22
+    out.push(`<text x="${TIP_PAD}" y="${y}" class="lb">${label}</text>`)
+    for (const line of lines) {
+      y += TIP_LINE
+      out.push(`<text x="${TIP_PAD}" y="${y}" class="bd">${esc(line)}</text>`)
+    }
+  }
+  if (taskLines.length) block('SENDER\u2019S TASK', taskLines)
+  block('LATEST MESSAGE', wanted)
+  const th = y + TIP_PAD
+
+  const within = (at: number, size: number, room: number) => Math.max(8, Math.min(at, room - size - 8))
+  const list = r.tipAt.x === w - 8
+  const x = within(list ? r.tipAt.x - tw * zoom : r.tipAt.x - (tw * zoom) / 2, tw * zoom, w)
+  const top = within(list ? r.tipAt.y - (th * zoom) / 2 : r.tipAt.y + 10, th * zoom, h)
+  return (
+    `<g id="t${i}" class="tip">` +
+    // Any key, Escape included, puts away a preview opened by focus (a drawing
+    // cannot tell one key from another), until the arrow is reached again.
+    `<set attributeName="display" to="none" begin="m${i}.keydown" end="m${i}.focusin;m${i}.mouseover"/>` +
+    `<g transform="translate(${round(x)} ${round(top)}) scale(${zoom})">` +
+    `<rect width="${round(tw)}" height="${th}" rx="10" class="tc"/>${out.join('')}</g></g>`
+  )
+}
+
+const round = (n: number) => Math.round(n * 100) / 100
+
+export type Traffic = {
+  messages: Message[]
+  /** When this drawing is made: an arrow drawn late leaves on time all the same. */
+  now: number
+  /** How much smaller than its own size the map will be shown, 1 or more. */
+  zoom: number
+}
+
+/** The map's own width, to tell how far a pane will shrink it. */
+export const mapWidth = (agents: AgentNode[], layout: Layout) => (layout === 'fan' ? placeFan(agents, 0).w : 398)
+
 /** The whole drawing. Same inputs, same string, so a redraw that changes nothing restarts no animation. */
-export function buildSvg(main: MainAgent, agents: AgentNode[], palette: Palette | null, layout: Layout): string {
-  const { placed, w, h } = layout === 'fan' ? placeFan(agents) : placeList(agents)
+export function buildSvg(
+  main: MainAgent,
+  agents: AgentNode[],
+  palette: Palette | null,
+  layout: Layout,
+  { messages, now, zoom }: Traffic = { messages: [], now: 0, zoom: 1 },
+): string {
+  const ids = new Set(['main', ...agents.map(a => a.id)])
+  const shown = messages.filter(m => m.from !== m.to && ids.has(m.from) && ids.has(m.to))
+  const { placed, w: mapW, h: mapH } = layout === 'fan' ? placeFan(agents, shown.length) : placeList(agents)
+  const routes = routesOf(placed, shown, layout, mapW)
+  // The list keeps its lanes to the right of the cards.
+  const w = mapW + (layout === 'list' && routes.length ? Math.max(38, routes.length * LANE + 2) : 0)
+  const h = routes.length ? Math.max(mapH, TIP_MIN * zoom) : mapH
   const mainActive = main.phase !== 'ready' || agents.some(a => a.status === 'running')
   const parts: string[] = []
 
@@ -232,6 +458,26 @@ export function buildSvg(main: MainAgent, agents: AgentNode[], palette: Palette 
     )
   }
 
+  if (routes.length) {
+    parts.push(
+      `<defs><marker id="arrow" viewBox="0 0 8 8" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="8" refY="4" orient="auto"><path class="tipward" d="M0,0 L8,4 L0,8 Z"/></marker></defs>`,
+    )
+    routes.forEach((r, i) => {
+      const left = Math.max(0, r.message.time + SHOW_FOR - now) / 1000
+      parts.push(
+        `<g id="m${i}" class="message" tabindex="0" aria-label="${esc(`${nameOf(r.from)} \u2192 ${nameOf(r.to)}: ${r.message.text}`)}">` +
+          // Named by its message: the same words sent again are a new arrow, with ten seconds of its own.
+          `<set id="s${i}-${r.message.time}" attributeName="visibility" to="hidden" begin="${left}s" fill="freeze"/>` +
+          `<path d="${r.path}" stroke="transparent" stroke-width="${round(r.hit)}" class="hit"/>` +
+          `<path d="${r.run}" stroke="transparent" stroke-width="${HIT}" class="hit"/>` +
+          `<path d="${r.path}" opacity=".35"/>` +
+          `<path class="signal" d="${r.path}" marker-end="url(#arrow)"/></g>`,
+      )
+    })
+    // Previews last, over every arrow.
+    routes.forEach((r, i) => parts.push(previewOf(r, i, w, h, zoom)))
+  }
+
   const css =
     paletteCss(palette) +
     `text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}` +
@@ -249,7 +495,8 @@ export function buildSvg(main: MainAgent, agents: AgentNode[], palette: Palette 
     `.pk.down{fill:var(--accent);filter:url(#glow)}` +
     `.pk.up{fill:var(--ok);filter:url(#glow)}` +
     `@keyframes flow{to{stroke-dashoffset:-12}}` +
-    `@media (prefers-reduced-motion: reduce){.flow{animation:none}}`
+    (routes.length ? messageCss(routes.length) : '') +
+    `@media (prefers-reduced-motion: reduce){.flow,.signal{animation:none}.pk,.ring{display:none}}`
 
   return (
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${Math.ceil(w)} ${Math.ceil(h)}" width="${Math.ceil(w)}" height="${Math.ceil(h)}" preserveAspectRatio="xMidYMin meet">` +

@@ -6,12 +6,15 @@
 import { atom, read, update } from 'claude-code'
 import type { AgentInfo, EngineInterface, Register, RenderChildren, SessionContextUsage } from 'claude-code'
 
-import type { AgentNode, AgentState, Palette, Sidebar, Status } from '../types'
-import { age, isFinished } from './age.js'
-import { buildSvg } from './svg.js'
+import type { AgentNode, AgentState, Message, Palette, Sidebar, Status } from '../types'
+import { age, ancestors, isFinished } from './age.js'
+import { addMessage, ageMessages, excerpt, labelOf, recipient } from './messages.js'
+import { buildSvg, mapWidth, type Layout, type Traffic } from './svg.js'
 
 const PANE = 'agent-sidebar'
 const WIDTH = 34
+/** About how wide an app draws one column of a pane. */
+const PX = 7.5
 
 // Theme keys, not hex: each surface paints them from the person's own theme
 // (the terminal theme in the CLI; the app's theme, or a theme mod, on desktop).
@@ -45,6 +48,9 @@ const agentsAtom = atom({ plugin: 'agent-sidebar', key: 'agents' } as const, {} 
 })
 const paletteAtom = atom({ plugin: 'agent-sidebar', key: 'palette' } as const, { dark: null, light: null } as Palette, {
   shape: 'palette-1',
+})
+const messagesAtom = atom({ plugin: 'agent-sidebar', key: 'messages' } as const, [] as Message[], {
+  shape: 'messages-1',
 })
 const KEEP = 24
 
@@ -80,10 +86,14 @@ async function syncAgents($: EngineInterface) {
           id: a.id,
           parentId: a.parentId ?? null,
           title: a.name ?? a.type,
+          ...(a.name ? { name: a.name } : {}),
+          ...(a.teammateId ? { address: a.teammateId } : {}),
+          ...(old?.assignment ? { assignment: old.assignment } : {}),
           detail: firstLine(a.description || a.label),
           status,
           startTime: a.startTime,
-          endTime: status === 'running' ? null : (old?.endTime ?? now),
+          // An idle agent that ends has ended now, not when it went idle.
+          endTime: status === 'running' ? null : old && (old.status === 'idle') === (status === 'idle') ? (old.endTime ?? now) : now,
           tokens: a.tokenCount,
           toolCalls: old?.toolCalls ?? 0,
           lastTool: old?.lastTool ?? null,
@@ -92,12 +102,16 @@ async function syncAgents($: EngineInterface) {
         }
       }
       for (const [id, old] of Object.entries(prev)) {
-        if (!seen.has(id)) next[id] = old.status === 'running' ? { ...old, status: 'done', endTime: now } : old
+        if (!seen.has(id)) next[id] = old.status === 'running' || old.status === 'idle' ? { ...old, status: 'done', endTime: now } : old
       }
-      const kept = Object.values(next)
+      const newest = Object.values(next)
         .sort((x, y) => y.startTime - x.startTime)
         .slice(0, KEEP)
-      const out = Object.fromEntries(kept.map(a => [a.id, a]))
+        .map(a => a.id)
+      // An older parent stays while anything under it does.
+      const kept = new Set(newest.flatMap(id => [id, ...ancestors(next, id)]))
+      // Aged here too, so a child that starts again brings back a parent that had left.
+      const out = age(Object.fromEntries([...kept].map(id => [id, next[id]!])), now)
       return JSON.stringify(out) === JSON.stringify(prev) ? prev : out
     }),
   )
@@ -105,6 +119,20 @@ async function syncAgents($: EngineInterface) {
 
 const touchAgent = ($: EngineInterface, id: string, fn: (a: AgentNode) => AgentNode) =>
   quiet(update($, agentsAtom, all => (all[id] ? { ...all, [id]: fn(all[id]) } : all)))
+
+// The drawing each surface shows, by what it shows. A frame that gets the same
+// source keeps its animations and an open preview; a new source starts over.
+// One per surface: an older one drawn again would replay its arrows.
+const drawn = new Map<string, { key: string; source: string }>()
+
+function drawMap(slot: string, traffic: Traffic, draw: (t: Traffic) => string): string {
+  const key = draw({ ...traffic, now: 0 })
+  const last = drawn.get(slot)
+  if (last?.key === key) return last.source
+  const source = draw(traffic)
+  drawn.set(slot, { key, source })
+  return source
+}
 
 const ago = (ms: number) => {
   const t = Math.max(0, Math.round(ms / 1000))
@@ -202,8 +230,33 @@ export const register: Register = on => {
   on('agent.spawn', async ($, e, next) => {
     const started = await next(e)
     await syncAgents($)
+    // A resumed agent keeps the task it began with.
+    if (started.agentId && !e.resume) {
+      const assignment = excerpt(e.prompt)
+      if (assignment) await touchAgent($, started.agentId, a => ({ ...a, assignment }))
+    }
 
     return started
+  })
+
+  // Every direct message passes here on its way out; only one that arrived draws an arrow.
+  on('session.send', async ($, e, next) => {
+    const sent = await next(e)
+    // A plugin's own message has no agent behind it.
+    if (!sent.isDelivered || (!e.agentId && e.origin.kind !== 'model')) return sent
+    await quiet(
+      (async () => {
+        await syncAgents($)
+        const agents = await read($, agentsAtom)
+        const from = e.agentId ?? 'main'
+        const to = recipient(e.to, agents)
+        if (!to || from === to || (from !== 'main' && !agents[from])) return
+        const m: Message = { from, to, text: excerpt(e.text), time: await $.clock.now() }
+        await update($, messagesAtom, all => addMessage(all, m))
+      })(),
+    )
+
+    return sent
   })
 
   on('session.start', async ($, e, next) => {
@@ -225,10 +278,12 @@ export const register: Register = on => {
         void (async () => {
           const all = await read($, agentsAtom)
           if (Object.values(all).some(a => a.status === 'running')) await syncAgents($)
-          if (Object.values(all).some(a => isFinished(a) && !a.hidden)) {
-            const now = await $.clock.now()
-            await quiet(update($, agentsAtom, prev => age(prev, now)))
-          }
+          const messages = await read($, messagesAtom)
+          const finished = Object.values(all).some(isFinished)
+          if (!finished && !messages.length) return
+          const now = await $.clock.now()
+          if (finished && age(all, now) !== all) await quiet(update($, agentsAtom, prev => age(prev, now)))
+          if (ageMessages(messages, now) !== messages) await quiet(update($, messagesAtom, prev => ageMessages(prev, now)))
         })().catch(() => undefined)
       })
     } catch {
@@ -240,6 +295,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'sidebar' }, async $ => {
+    drawn.clear()
     await refresh($)
     await $.ui.open({ id: PANE, title: 'Sidebar', columns: WIDTH })
 
@@ -247,7 +303,7 @@ export const register: Register = on => {
   })
 
   on('turn.start', async ($, e, next) => {
-    if (e.agentId) await touchAgent($, e.agentId, a => ({ ...a, status: 'running', endTime: null }))
+    if (e.agentId) await touchAgent($, e.agentId, a => ({ ...a, status: 'running', endTime: null, fading: false, hidden: false }))
     else await setState($, 'thinking')
 
     return next(e)
@@ -296,6 +352,7 @@ export const register: Register = on => {
     const { Box, Text } = table
     const s = await read($, panel)
     const agents = Object.values(await read($, agentsAtom)).filter(a => !a.hidden)
+    const messages = await read($, messagesAtom)
     const now = await $.clock.now().catch(() => Date.now())
     const running = agents.filter(a => a.status === 'running').length
 
@@ -350,17 +407,30 @@ export const register: Register = on => {
     const meta = (a: AgentNode) =>
       [a.lastTool, `${a.toolCalls} calls`, ago((a.endTime ?? now) - a.startTime)].filter(Boolean).join(' · ')
 
+    // Where no pointer reaches the map (a terminal, the editor's still image),
+    // the messages are listed instead.
+    const byId = new Map(agents.map(a => [a.id, a]))
+    const nameOf = (id: string) => (id === 'main' ? 'main' : byId.has(id) ? labelOf(byId.get(id)!) : null)
+    const said = messages
+      .filter(m => !m.expired && nameOf(m.from) && nameOf(m.to))
+      .map(m => (
+        <Box flexDirection="column">
+          <Text color="warning">{`${nameOf(m.from)} → ${nameOf(m.to)}`}</Text>
+          <Text dimColor>{m.text}</Text>
+        </Box>
+      ))
+
     let agentsBody: RenderChildren[]
-    if ('Svg' in table && agents.length > 0) {
-      const { Svg } = table as typeof table & { Svg: (p: { source: string; alt: string; isInteractive?: boolean }) => unknown }
+    // By surface: the terminal's table names Svg too, though it draws none.
+    if (e.surface !== 'terminal' && agents.length > 0) {
+      const { Svg } = $.ui.resolve(e)
       const palette = await read($, paletteAtom)
       const phase = s.state
-      const source = buildSvg(
-        { model: s.model, effort: s.effort, phase, ctxPercent: s.ctxPercent, toolCalls: s.toolCalls, lastTool: s.lastTool },
-        agents,
-        palette,
-        narrow ? 'list' : 'fan',
-      )
+      const layout: Layout = narrow ? 'list' : 'fan'
+      const main = { model: s.model, effort: s.effort, phase, ctxPercent: s.ctxPercent, toolCalls: s.toolCalls, lastTool: s.lastTool }
+      // How far the pane shrinks the map, in quarters so a small resize redraws nothing.
+      const zoom = Math.min(3, Math.max(1, Math.round((mapWidth(agents, layout) / (e.props.bodyColumns * PX)) * 4) / 4))
+      const source = drawMap(e.surface, { messages, now, zoom }, t => buildSvg(main, agents, palette, layout, t))
       const rows = [...agents]
         .sort((x, y) => (x.status === 'running' ? 0 : 1) - (y.status === 'running' ? 0 : 1) || y.startTime - x.startTime)
         .map(a => (
@@ -376,6 +446,7 @@ export const register: Register = on => {
       agentsBody = [
         <Text dimColor>{summary}</Text>,
         <Svg source={source} alt={`Agent map: main agent (${s.state}), ${summary}.`} isInteractive />,
+        ...(e.surface === 'vscode' ? said : []),
         <Box flexDirection="column">{rows}</Box>,
       ]
     } else {
@@ -397,6 +468,7 @@ export const register: Register = on => {
             <Text dimColor>{meta(a)}</Text>
           </Box>
         )),
+        ...said,
       ]
     }
 
