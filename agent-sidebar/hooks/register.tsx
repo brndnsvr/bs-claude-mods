@@ -9,7 +9,7 @@ import type { AgentInfo, EngineInterface, Register, RenderChildren, SessionConte
 import type { AgentNode, AgentState, Message, Palette, Sidebar, Status } from '../types'
 import { age, ancestors, isFinished } from './age.js'
 import { addMessage, ageMessages, excerpt, labelOf, recipient } from './messages.js'
-import { buildSvg, mapWidth, type Layout, type Traffic } from './svg.js'
+import { buildSvg, layoutFor, sizeOf, type Traffic } from './svg.js'
 
 const PANE = 'agent-sidebar'
 const WIDTH = 34
@@ -426,11 +426,11 @@ export const register: Register = on => {
       const { Svg } = $.ui.resolve(e)
       const palette = await read($, paletteAtom)
       const phase = s.state
-      const layout: Layout = narrow ? 'list' : 'fan'
+      // What the card leaves the map, in steps so a small resize redraws nothing.
+      const width = Math.max(220, Math.floor((inner * PX) / 20) * 20)
+      const layout = layoutFor(agents, width)
       const main = { model: s.model, effort: s.effort, phase, ctxPercent: s.ctxPercent, toolCalls: s.toolCalls, lastTool: s.lastTool }
-      // How far the pane shrinks the map, in quarters so a small resize redraws nothing.
-      const zoom = Math.min(3, Math.max(1, Math.round((mapWidth(agents, layout) / (e.props.bodyColumns * PX)) * 4) / 4))
-      const source = drawMap(e.surface, { messages, now, zoom }, t => buildSvg(main, agents, palette, layout, t))
+      const source = drawMap(e.surface, { messages, now, width }, t => buildSvg(main, agents, palette, layout, t))
       const rows = [...agents]
         .sort((x, y) => (x.status === 'running' ? 0 : 1) - (y.status === 'running' ? 0 : 1) || y.startTime - x.startTime)
         .map(a => (
@@ -445,7 +445,7 @@ export const register: Register = on => {
         ))
       agentsBody = [
         <Text dimColor>{summary}</Text>,
-        <Svg source={source} alt={`Agent map: main agent (${s.state}), ${summary}.`} isInteractive />,
+        <Svg source={source} {...sizeOf(source, width)} alt={`Agent map: main agent (${s.state}), ${summary}.`} isInteractive />,
         ...(e.surface === 'vscode' ? said : []),
         <Box flexDirection="column">{rows}</Box>,
       ]

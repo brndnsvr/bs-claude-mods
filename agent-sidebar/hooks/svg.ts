@@ -114,30 +114,44 @@ function childrenOf(agents: AgentNode[]) {
   return kids
 }
 
-function placeFan(agents: AgentNode[], lanes: number): { placed: Placed[]; w: number; h: number } {
+/** The least room a card gets in a row, so its name reads at full size. */
+const SLOT_MIN = 160
+/** Beside a fan's cards, before any arrow needs more. */
+const SIDE = 3 * LANE
+
+type Placement = {
+  placed: Placed[]
+  w: number
+  h: number
+  /** Where the cards end; a list's lanes run right of it. */
+  rail: number
+}
+
+const leafCount = (kids: Map<string | null, AgentNode[]>, id: string | null): number =>
+  (kids.get(id) ?? []).reduce((n, c) => n + leafCount(kids, c.id), 0) || 1
+
+/** Side by side while every card has room for its name at this width, else one under another. */
+export const layoutFor = (agents: AgentNode[], width: number): Layout =>
+  leafCount(childrenOf(agents), null) * SLOT_MIN + 2 * SIDE <= width ? 'fan' : 'list'
+
+function placeFan(agents: AgentNode[], lanes: number, width: number): Placement {
   const kids = childrenOf(agents)
-  const SLOT = 196
+  const total = leafCount(kids, null)
+  const slot = Math.max(SLOT_MIN, Math.min(240, Math.floor((width - 2 * SIDE) / total)))
   // Lanes run above each row of cards; there is always room for three, so the
   // first messages move nothing.
   const top = Math.max(3, lanes) * LANE + 4
   const GAP_Y = Math.max(104, NODE_H + top + 10)
-  const margin = Math.max(2, lanes - 1) * LANE
-  const leaves = (id: string | null): number => {
-    const k = kids.get(id) ?? []
-    return k.length === 0 ? 1 : k.reduce((n, c) => n + leaves(c.id), 0)
-  }
-  const total = leaves(null)
-  const w = Math.max(total * SLOT, 380) + 2 * margin
-  const offset = (w - total * SLOT) / 2
+  const w = Math.max(width, total * slot + 2 * Math.max(SIDE, (lanes - 1) * LANE))
+  const offset = (w - total * slot) / 2
   const placed: Placed[] = []
   let maxDepth = 0
   const walk = (node: AgentNode | null, depth: number, from: number, parent: Placed | null) => {
-    const span = leaves(node?.id ?? null)
-    const isMain = node === null
-    const nw = isMain ? 220 : 176
+    const span = leafCount(kids, node?.id ?? null)
+    const nw = node === null ? 220 : slot - 14
     const p: Placed = {
       node,
-      x: offset + (from + span / 2) * SLOT - nw / 2,
+      x: offset + (from + span / 2) * slot - nw / 2,
       y: top + depth * GAP_Y,
       w: nw,
       depth,
@@ -148,29 +162,30 @@ function placeFan(agents: AgentNode[], lanes: number): { placed: Placed[]; w: nu
     let at = from
     for (const c of kids.get(node?.id ?? null) ?? []) {
       walk(c, depth + 1, at, p)
-      at += leaves(c.id)
+      at += leafCount(kids, c.id)
     }
   }
   walk(null, 0, 0, null)
-  return { placed, w, h: top + maxDepth * GAP_Y + NODE_H + 16 }
+  return { placed, w, h: top + maxDepth * GAP_Y + NODE_H + 16, rail: w }
 }
 
-function placeList(agents: AgentNode[]): { placed: Placed[]; w: number; h: number } {
+function placeList(agents: AgentNode[], lanes: number, width: number): Placement {
   const kids = childrenOf(agents)
-  const W = 360
   const ROW = 58
-  const INDENT = 24
+  const indent = width < 360 ? 16 : 28
   const placed: Placed[] = []
-  let row = 0
   const walk = (node: AgentNode | null, depth: number, parent: Placed | null) => {
-    const x = 8 + Math.min(depth * INDENT, W - 140)
-    const p: Placed = { node, x, y: 8 + row * ROW, w: W - x - 8, depth, parent }
+    const p: Placed = { node, x: 8 + Math.min(depth, 6) * indent, y: 8 + placed.length * ROW, w: 0, depth, parent }
     placed.push(p)
-    row += 1
     for (const c of kids.get(node?.id ?? null) ?? []) walk(c, depth + 1, p)
   }
   walk(null, 0, null)
-  return { placed, w: W, h: 8 + row * ROW + 4 }
+  // Room for the first arrows is always there, so they move nothing; a busier
+  // map takes it from the cards, down to a width that still holds a name.
+  const lanesW = Math.max(width < 480 ? 38 : 86, lanes * LANE + 14)
+  const rail = Math.max(width - lanesW, Math.max(...placed.map(p => p.x)) + 128)
+  for (const p of placed) p.w = rail - 8 - p.x
+  return { placed, w: rail + lanesW, h: 8 + placed.length * ROW + 4, rail }
 }
 
 function edgePath(p: Placed, layout: Layout): string {
@@ -228,7 +243,7 @@ const nameOf = (p: Placed) => (p.node ? clip(labelOf(p.node), 40) : 'main')
  * reply on a lane of its own. Lanes and hit widths are in drawing units, so
  * the hover targets stay apart at any size.
  */
-function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: number): Route[] {
+function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: number, rail: number): Route[] {
   const byId = new Map(placed.map(p => [p.node?.id ?? 'main', p]))
   const axis = (p: Placed) => (layout === 'list' ? p.y : p.x + p.w / 2)
   const runs = messages
@@ -252,7 +267,7 @@ function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: numb
   }
   const port = (card: Placed, lane: number) => {
     const lanes = portsOf(card)
-    const spacing = Math.min(LANE, (layout === 'fan' ? 144 : 34) / Math.max(1, lanes.length - 1))
+    const spacing = Math.min(LANE, (layout === 'fan' ? card.w - 32 : 34) / Math.max(1, lanes.length - 1))
     return { offset: (lanes.indexOf(lane) - (lanes.length - 1) / 2) * spacing, spacing }
   }
 
@@ -262,7 +277,7 @@ function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: numb
     // Stubs at a crowded card share its edge; the long run has a lane to itself.
     const hit = Math.min(HIT, start.spacing * 0.85, end.spacing * 0.85)
     if (layout === 'list') {
-      const x = w + 7 + lane * LANE
+      const x = rail + 7 + lane * LANE
       const y1 = a.y + NODE_H / 2 + start.offset
       const y2 = b.y + NODE_H / 2 + end.offset
       const dir = Math.sign(y2 - y1)
@@ -270,7 +285,7 @@ function routesOf(placed: Placed[], messages: Message[], layout: Layout, w: numb
         `M${a.x + a.w},${y1} H${x - 6} q6,0 6,${6 * dir} V${y2 - 6 * dir} ` +
         `q0,${6 * dir} -6,${6 * dir} H${b.x + b.w + 1}`
       const run = `M${x},${y1 + 6 * dir} V${y2 - 6 * dir}`
-      return { from: a, to: b, message, path, hit, run, tipAt: { x: w - 8, y: (y1 + y2) / 2 } }
+      return { from: a, to: b, message, path, hit, run, tipAt: { x: rail - 8, y: (y1 + y2) / 2 } }
     }
     const x1 = a.x + a.w / 2 + start.offset
     const x2 = b.x + b.w / 2 + end.offset
@@ -339,7 +354,7 @@ const TIP_MIN = TIP_FRAME + 8 * TIP_LINE + 16
  * A route's preview, drawn inside the map and kept within it. `zoom` undoes
  * the shrinking of a wide map, so the text reads at its own size.
  */
-function previewOf(r: Route, i: number, w: number, h: number, zoom: number): string {
+function previewOf(r: Route, i: number, layout: Layout, w: number, h: number, zoom: number): string {
   const tw = Math.min(330, (w - 16) / zoom)
   const inner = tw - 2 * TIP_PAD
   const room = Math.max(4, Math.floor((h / zoom - 16 - TIP_FRAME) / TIP_LINE))
@@ -369,7 +384,7 @@ function previewOf(r: Route, i: number, w: number, h: number, zoom: number): str
   const th = y + TIP_PAD
 
   const within = (at: number, size: number, room: number) => Math.max(8, Math.min(at, room - size - 8))
-  const list = r.tipAt.x === w - 8
+  const list = layout === 'list'
   const x = within(list ? r.tipAt.x - tw * zoom : r.tipAt.x - (tw * zoom) / 2, tw * zoom, w)
   const top = within(list ? r.tipAt.y - (th * zoom) / 2 : r.tipAt.y + 10, th * zoom, h)
   return (
@@ -388,12 +403,19 @@ export type Traffic = {
   messages: Message[]
   /** When this drawing is made: an arrow drawn late leaves on time all the same. */
   now: number
-  /** How much smaller than its own size the map will be shown, 1 or more. */
-  zoom: number
+  /** The room the map is shown in, in pixels: it is drawn to fill this at full size. */
+  width: number
 }
 
-/** The map's own width, to tell how far a pane will shrink it. */
-export const mapWidth = (agents: AgentNode[], layout: Layout) => (layout === 'fan' ? placeFan(agents, 0).w : 398)
+/**
+ * The size to show a drawing at. The app must be told: it gives a drawing in a
+ * frame that names no size 300 by 150, however large the pane.
+ */
+export function sizeOf(source: string, width: number): { width: number; height: number } {
+  const [, w, h] = source.match(/viewBox="0 0 (\d+) (\d+)"/) ?? []
+  const shown = Math.min(width, Number(w))
+  return { width: shown, height: Math.ceil((shown * Number(h)) / Number(w)) }
+}
 
 /** The whole drawing. Same inputs, same string, so a redraw that changes nothing restarts no animation. */
 export function buildSvg(
@@ -401,14 +423,14 @@ export function buildSvg(
   agents: AgentNode[],
   palette: Palette | null,
   layout: Layout,
-  { messages, now, zoom }: Traffic = { messages: [], now: 0, zoom: 1 },
+  { messages, now, width }: Traffic = { messages: [], now: 0, width: 600 },
 ): string {
   const ids = new Set(['main', ...agents.map(a => a.id)])
   const shown = messages.filter(m => m.from !== m.to && ids.has(m.from) && ids.has(m.to))
-  const { placed, w: mapW, h: mapH } = layout === 'fan' ? placeFan(agents, shown.length) : placeList(agents)
-  const routes = routesOf(placed, shown, layout, mapW)
-  // The list keeps its lanes to the right of the cards.
-  const w = mapW + (layout === 'list' && routes.length ? Math.max(38, routes.length * LANE + 2) : 0)
+  const { placed, w, h: mapH, rail } = (layout === 'fan' ? placeFan : placeList)(agents, shown.length, width)
+  const routes = routesOf(placed, shown, layout, w, rail)
+  // Only a crowded map in a small pane is shown smaller than it is drawn.
+  const zoom = Math.max(1, w / width)
   const h = routes.length ? Math.max(mapH, TIP_MIN * zoom) : mapH
   const mainActive = main.phase !== 'ready' || agents.some(a => a.status === 'running')
   const parts: string[] = []
@@ -440,7 +462,7 @@ export function buildSvg(
     const active = status === 'running'
     const title = isMain ? 'main' : p.node!.title
     const sub = isMain ? main.model : p.node!.detail
-    const chars = Math.floor((p.w - 34) / 6.6)
+    const room = p.w - 40
     const fading = !isMain && !active && p.node!.fading === true
     const cls = `node${active ? ' on' : ''}${!isMain && !active ? ' rest' : ''}${fading ? ' fade' : ''}${isMain ? ' main' : ''}`
     const cx = p.x + 16
@@ -452,8 +474,8 @@ export function buildSvg(
           ? `<circle cx="${cx}" cy="${cy}" r="5" class="ring"><animate attributeName="r" values="5;12" dur="1.6s" repeatCount="indefinite"/><animate attributeName="opacity" values="0.7;0" dur="1.6s" repeatCount="indefinite"/></circle>`
           : '') +
         `<circle cx="${cx}" cy="${cy}" r="4.5" fill="${statusColor(status)}"/>` +
-        `<text x="${p.x + 30}" y="${p.y + 19}" class="t">${esc(clip(title, chars))}</text>` +
-        `<text x="${p.x + 30}" y="${p.y + 35}" class="s">${esc(clip(sub, chars + 4))}</text>` +
+        `<text x="${p.x + 30}" y="${p.y + 19}" class="t">${esc(clip(title, Math.floor(room / 7.4)))}</text>` +
+        `<text x="${p.x + 30}" y="${p.y + 35}" class="s">${esc(clip(sub, Math.floor(room / 6.5)))}</text>` +
         `</g>`,
     )
   }
@@ -475,19 +497,19 @@ export function buildSvg(
       )
     })
     // Previews last, over every arrow.
-    routes.forEach((r, i) => parts.push(previewOf(r, i, w, h, zoom)))
+    routes.forEach((r, i) => parts.push(previewOf(r, i, layout, w, h, zoom)))
   }
 
   const css =
     paletteCss(palette) +
     `text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}` +
-    `.t{font-size:12.5px;font-weight:600;fill:var(--text)}` +
-    `.s{font-size:11px;fill:var(--muted)}` +
+    `.t{font-size:13.5px;font-weight:600;fill:var(--text)}` +
+    `.s{font-size:12px;fill:var(--muted)}` +
     `.card{fill:var(--card);stroke:var(--line);stroke-width:1}` +
     `.node.on .card{fill:var(--card-on);stroke:var(--accent);stroke-width:1.4;filter:url(#glow)}` +
     `.node.main .card{stroke-width:1.4}` +
-    `.node.rest{opacity:.42}` +
-    `.node.fade{opacity:.16}` +
+    `.node.rest{opacity:.6}` +
+    `.node.fade{opacity:.32}` +
     `.ring{fill:none;stroke:var(--accent);stroke-width:1.5}` +
     `.link{fill:none;stroke:var(--line);stroke-width:1.4}` +
     `.link.on{stroke:var(--accent);stroke-opacity:.35;stroke-width:2}` +

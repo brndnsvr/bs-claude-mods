@@ -3,7 +3,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { AgentNode, Message } from '../types'
 import { age } from '../hooks/age'
 import { addMessage, ageMessages, EXCERPT, excerpt, MAX_ROUTES, recipient } from '../hooks/messages'
-import { buildSvg, wrap } from '../hooks/svg'
+import { buildSvg, layoutFor, sizeOf, wrap } from '../hooks/svg'
 
 const main = { model: 'm', effort: null, phase: 'working', ctxPercent: 1, toolCalls: 0, lastTool: null } as const
 
@@ -17,8 +17,8 @@ const TEAM = [node('p1'), node('p2'), node('a1', 'p1'), node('a2', 'p1'), node('
 const msg = (from: string, to: string, time = 0, text = `${from} says hi`): Message => ({ from, to, text, time })
 const BUSY = [msg('a1', 'a2'), msg('a2', 'a1'), msg('a1', 'b1'), msg('b2', 'a2'), msg('p1', 'p2'), msg('b1', 'main')]
 
-const draw = (messages: Message[], layout: 'fan' | 'list', now = 0, zoom = 1, team = TEAM) =>
-  buildSvg(main, team, null, layout, { messages, now, zoom })
+const draw = (messages: Message[], layout: 'fan' | 'list', now = 0, width = 900, team = TEAM) =>
+  buildSvg(main, team, null, layout, { messages, now, width })
 
 const viewBox = (svg: string) => svg.match(/viewBox="0 0 (\d+) (\d+)"/)!.slice(1).map(Number) as [number, number]
 
@@ -67,7 +67,7 @@ for (const layout of ['fan', 'list'] as const) {
 
   test(`a crowded card narrows no long run (${layout})`, () => {
     const team = Array.from({ length: 12 }, (_, i) => node(`k${i}`))
-    const runs = routes(draw(team.map(a => msg(a.id, 'main')), layout, 0, 1, team), true)
+    const runs = routes(draw(team.map(a => msg(a.id, 'main')), layout, 0, 900, team), true)
     expect(runs.length).toBe(12)
     expect(runs.every(r => r.hit === 10)).toBe(true)
     for (const [i, a] of runs.entries())
@@ -78,8 +78,8 @@ for (const layout of ['fan', 'list'] as const) {
   test(`every route and preview stays inside the map (${layout})`, () => {
     const long = BUSY.map(m => ({ ...m, text: 'word '.repeat(43).trim() }))
     const team = TEAM.map(a => ({ ...a, assignment: 'task '.repeat(43).trim() }))
-    for (const zoom of [1, 1.5, 3]) {
-      const svg = draw(long, layout, 0, zoom, team)
+    for (const width of [220, 620, 1200]) {
+      const svg = draw(long, layout, 0, width, team)
       const [w, h] = viewBox(svg)
       for (const { segments } of routes(svg))
         for (const s of segments) {
@@ -127,7 +127,7 @@ test('an arrow leaves ten seconds after its message, however late it is drawn', 
 
 test('previews hold sender, recipient, assignment and message, as text', () => {
   const team = TEAM.map(a => (a.id === 'a1' ? { ...a, assignment: 'Map the <routes>' } : a))
-  const svg = draw([msg('a1', 'b1', 0, '<b>"hi" & bye</b>')], 'fan', 0, 1, team)
+  const svg = draw([msg('a1', 'b1', 0, '<b>"hi" & bye</b>')], 'fan', 0, 900, team)
   expect(svg).toContain('a1 → b1')
   expect(svg).toContain('SENDER’S TASK')
   expect(svg).toContain('Map the &lt;routes&gt;')
@@ -309,6 +309,34 @@ async function source($: any, cols = 120): Promise<string> {
 }
 
 const model = { kind: 'model' }
+
+test('the map is told its size, fills the pane, and is drawn at full size', async ($: any, on: any) => {
+  // The app shows a framed drawing that names no size at 300 by 150.
+  engine(on)
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+  for (const cols of [34, 84, 160]) {
+    const ui = await mount($, 'desktop', cols)
+    const { source, width, height } = (await ui.find({ type: 'Svg' })).props
+    await ui.unmount()
+    const [w, h] = viewBox(source)
+    expect(width > (cols - 4) * 7 && width <= (cols - 4) * 7.5).toBe(true)
+    expect(w).toBe(width)
+    expect(height).toBe(h)
+  }
+})
+
+test('cards sit side by side only where each has room for its name', () => {
+  expect(layoutFor(TEAM, 900)).toBe('fan')
+  expect(layoutFor(TEAM, 600)).toBe('list')
+  const names = ['north-lead', 'south-lead', 'blue-lead']
+  const team = names.map(id => node(id))
+  for (const width of [220, 400, 620, 1200]) {
+    const layout = layoutFor(team, width)
+    const svg = draw([], layout, 0, width, team)
+    for (const name of names) expect(svg).toContain(`class="t">${name}<`)
+    expect(sizeOf(svg, width).width).toBe(viewBox(svg)[0])
+  }
+})
 
 test('a delivered message draws an arrow; a refused one, or a plugin’s, does not', async ($: any, on: any) => {
   const world = engine(on)

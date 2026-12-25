@@ -36,7 +36,7 @@ claude plugin marketplace add brndnsvr/bs-claude-mods && claude plugin install n
 - Cards: Workspace (repo, branch, git state, turns), Agent (state, model, effort, context, tool calls, last tool) and Agents.
 - Context is measured against the window the session compacts at: a set auto-compact window when there is one, otherwise the model's own.
 - Agents shows the main agent and every subagent as a tree. While a subagent works, data pulses along its link; finished and idle agents stay on the map, dimmed. A finished agent fades after 3 minutes and leaves the map after 4. A finished parent stays while anything under it is on the map.
-- The map is a top-down tree in a wide pane and an indented list in a narrow one. A minimized pane is one status line.
+- The map fills the pane with labels at full size: a top-down tree where every card has room for its name, otherwise an indented list. A minimized pane is one status line.
 - Desktop, editor and mobile apps draw the animated map; a terminal draws the same tree as text.
 - When one agent sends another a direct message, a gold arrow runs from sender to recipient for 10 seconds. Replies and simultaneous messages each get a lane of their own, the shortest nearest the cards. Only messages Claude Code reports as delivered are drawn.
 - Point at an arrow for a preview: who wrote to whom, the task the sender was given, and its latest message, each cut to 220 characters (shorter on a small map). Tab reaches the arrows; Escape (or any key) closes a preview opened that way. Text that looks like it holds a credential is withheld, on a best-effort basis.
