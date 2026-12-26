@@ -319,7 +319,7 @@ test('the map is told its size, fills the pane, and is drawn at full size', asyn
     const { source, width, height } = (await ui.find({ type: 'Svg' })).props
     await ui.unmount()
     const [w, h] = viewBox(source)
-    expect(width > (cols - 4) * 7 && width <= (cols - 4) * 7.5).toBe(true)
+    expect(width > (cols - 4) * 8.5 && width <= (cols - 4) * 9).toBe(true)
     expect(w).toBe(width)
     expect(height).toBe(h)
   }

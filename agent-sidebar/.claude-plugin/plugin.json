@@ -1,6 +1,6 @@
 {
   "name": "agent-sidebar",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Right sidebar: workspace, agent with context and tools, and a live map of subagents and the messages between them",
   "types": "./types/index.d.ts"
 }

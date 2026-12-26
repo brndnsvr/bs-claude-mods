@@ -13,8 +13,8 @@ import { buildSvg, layoutFor, sizeOf, type Traffic } from './svg.js'
 
 const PANE = 'agent-sidebar'
 const WIDTH = 34
-/** About how wide an app draws one column of a pane. */
-const PX = 7.5
+/** How wide the desktop app draws one column of a pane, measured there; a map too wide for its pane is shrunk to fit. */
+const PX = 9
 
 // Theme keys, not hex: each surface paints them from the person's own theme
 // (the terminal theme in the CLI; the app's theme, or a theme mod, on desktop).
